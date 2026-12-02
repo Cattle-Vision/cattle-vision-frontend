@@ -1,114 +1,230 @@
 # CattleVision Frontend
 
-Interface web progressiva (PWA) da plataforma **CattleVision**, projetada com o design system **Agro Precisão** para manejo zootécnico em campo, identificação de bovinos, captura anatômica guiada e acompanhamento do **Índice de Condição Corporal (ICS)**.
+Interface web progressiva (PWA) da plataforma **CattleVision**, projetada com o design system **Agro Precisão** para manejo zootécnico em campo, identificação de bovinos (inclusive via Bluetooth BLE), captura anatômica guiada com IA embarcada e acompanhamento do **Índice de Condição Corporal (ICS)**.
 
-> **Importante — Diferença entre CattleVision e CattleCapture**
+> **Diferença entre CattleVision e CattleCapture**
 >
 > | Aspecto | **CattleVision** (`cattle-vision-frontend` + `cattle-vision-backend`) | **CattleCapture** (`cattle-capture`) |
 > |---|---|---|
 > | **Finalidade principal** | **Avaliação zootécnica completa com escore corporal (ICS)** | **Captura padronizada e curadoria de dataset zootécnico** |
-> | **IA de Identificação / Enquadramento (`identifier.onnx` + guardas)** | **Sim** (Edge ONNX no navegador + validação no backend) | **Sim** (Edge ONNX no navegador + validação no servidor) |
-> | **IA de Avaliação de ICS (`YOLO26m` / Escala 1,0–5,0)** | **Sim** (fila assíncrona `IcsJob`, painel ICS por animal e inspeção por foto) | **Não possui** (removida por definição de produto) |
+> | **IA de Enquadramento (`identifier.onnx` + guardas)** | **Sim** (Edge ONNX no navegador + validação no backend) | **Sim** (Edge ONNX no navegador + validação no servidor) |
+> | **IA de Avaliação de ICS (`YOLO26m` / Escala 1,0–5,0)** | **Sim** (fila assíncrona `IcsJob`, painel ICS por animal e inspeção por foto) | **Não possui** (intencionalmente ausente) |
 > | **Prontuário, Saúde, GPS, Guarda Compartilhada, BLE RFID & Offline PWA** | **Sim** | **Sim** |
 
 ---
 
-## Arquitetura e Stack
+## 1. Descrição Geral do Sistema
 
-- **Framework**: Next.js 16 (App Router, `output: "standalone"`) + React 19 + TypeScript 5
-- **Estilização**: Tailwind CSS 4 ("Agro Precisão", Light/Dark Mode e layout mobile-first)
-- **Offline & PWA**: IndexedDB (`idb`) + Service Worker (`/sw.js`) + `SyncManager` para fila automática offline
-- **Edge AI (Cliente)**: `onnxruntime-web` rodando localmente `/models/identifier.onnx`, `/models/version-RFB-320.onnx` e `/models/yolo11n.onnx` para pré-enquadramento em tempo real (`300ms`)
-- **Hardware BLE**: Web Bluetooth (`src/lib/bluetooth-rfid.ts`) compatível com leitor RFID ESP32 (`CattleVision-RFID`)
-- **Proxy Dinâmico em Runtime (`/api/[...path]`)**:
-  - Todas as chamadas do navegador usam `/api/*` na mesma origem e são encaminhadas em **tempo de execução** por [src/app/api/[...path]/route.ts](src/app/api/%5B...path%5D/route.ts) e [src/lib/backend-proxy.ts](src/lib/backend-proxy.ts) para `INTERNAL_API_URL`.
-  - Isso garante funcionamento idêntico tanto no **mesmo servidor Docker** quanto com **Docker do Frontend e Docker do Backend em servidores separados** (sem precisar rebuildar a imagem ao mudar o endereço do backend) e sem problemas de CORS.
-  - Se a IA de ICS do backend estiver indisponível (`aiAvailable: false`), a interface informa automaticamente `"IA de ICS ainda não disponível"`.
+### Objetivo do Software
+Entregar uma interface web responsiva e instalável como PWA para uso direto no curral/pasto, permitindo cadastrar bovinos, ler brincos RFID via Bluetooth, capturar fotos com guia anatômica em tempo real no dispositivo e acompanhar resultados de ICS e histórico sanitário mesmo em áreas com conectividade intermitente.
+
+### Principais Funcionalidades
+- **Painel do Rebanho (`/dashboard`)**: Busca rápida, filtros (Meus, Compartilhados, Com/Sem fotos), resumo do lote e badges de ICS.
+- **Identificação Rápida (`/identify`)**: Busca por apelido, brinco ou aproximação de tag via leitor RFID BLE (`CattleVision-RFID`).
+- **Câmera Guiada (`/camera`)**: Retícula anatômica e inferência ONNX em tempo real (`300 ms`) no próprio navegador antes do envio.
+- **Prontuário Completo (`/animal/[id]`)**: Painel de **ICS** com escala visual `1,0–5,0`, galeria com bounding box, localização GPS/piquetes, vacinas, doenças, observações, guarda compartilhada e transferência de titularidade.
+- **Modo Offline PWA**: Persistência em IndexedDB (`idb`) + Service Worker (`/sw.js`) + `SyncManager` para envio automático quando a conexão retorna, além de auto-refresh (`15s`).
+- **Painel Administrativo (`/admin`)**: Exportação do dataset ZIP, recalibração em lote, regeração da fila de ICS e gestão de usuários.
+- **Modelos de IA utilizados (Edge client-side + consumo de ICS do backend):**
+  - `identifier.onnx` (`9,64 MiB`, `512×512`): **Treinado pela equipe (YOLOv8 customizado)** — detecta a garupa bovina no navegador via `onnxruntime-web`.
+  - `yolo11n.onnx` (`10,22 MiB`, `640×640`): **Pré-treinado oficial Ultralytics YOLO11n (COCO 80 classes)** — guarda semântico de bovino vs pessoas/objetos.
+  - `version-RFB-320.onnx` (`1,21 MiB`, `320×240`): **Pré-treinado externo open-source (UltraFace / RFB-320)** — bloqueia rostos humanos/selfies na frente da câmera.
+  - `ics_yolo26m.onnx` (`77,88 MiB`, `640×640`): **Treinado pela equipe (YOLO26m)** — executado exclusivamente no `cattle-vision-backend`; quando indisponível no servidor (`aiAvailable: false`), a interface exibe `"IA de ICS ainda não disponível"`.
+
+### Arquitetura Geral
+Aplicação **Next.js 16 (App Router, `output: "standalone"`)** com Edge AI em WebAssembly no navegador e **proxy HTTP dinâmico em runtime** (`/api/[...path]`), eliminando dependência de CORS e permitindo deploy em conjunto ou em servidores separados do `cattle-vision-backend`.
+
+### Diagrama de Arquitetura
+
+```mermaid
+flowchart LR
+  USER["Operador / Navegador PWA<br/>(Desktop ou Celular)"] --> UI["Páginas Next.js + React<br/>(/dashboard, /camera, /animal/[id])"]
+  UI --> EDGE["Edge AI Local (WASM)<br/>identifier.onnx + yolo11n + RFB-320"]
+  UI --> BLE["Web Bluetooth API<br/>(Leitor ESP32 CattleVision-RFID)"]
+  UI --> IDB["IndexedDB + Service Worker<br/>(Fila Offline & SyncManager)"]
+  UI --> PROXY["Proxy Dinâmico Runtime<br/>src/app/api/[...path]/route.ts"]
+  PROXY -- "INTERNAL_API_URL<br/>(resolvida em runtime)" --> BACK["CattleVision Backend<br/>(NestJS + ICS YOLO26m + PostgreSQL)"]
+```
 
 ---
 
-## Configuração das Variáveis de Ambiente (`.env.local` / Container)
+## 2. Ambiente de Desenvolvimento
 
-Baseie-se no arquivo [`.env.example`](.env.example):
-
-| Variável | Obrigatória | Padrão / Exemplo | Descrição |
-|---|---|---|---|
-| `INTERNAL_API_URL` | **Sim (Docker/Prod)** | `http://localhost:3001` | URL usada **em runtime** pelo servidor Next.js (`/api/*`) para alcançar o `cattle-vision-backend` |
-| `NEXT_PUBLIC_API_URL` | Recomendada | `http://localhost:3001` | Fallback caso `INTERNAL_API_URL` não esteja definida e base para chamadas diretas |
-| `NEXT_PUBLIC_DIRECT_API` | Não | `false` | Se `"true"`, o navegador envia requisições diretamente para `NEXT_PUBLIC_API_URL` sem passar pelo proxy do Next.js (exige `CORS_ORIGIN` liberado no backend) |
+- **Sistema Operacional:** Windows (desenvolvimento local) e Linux Alpine `node:22-alpine` / Vercel `gru1` (produção).
+- **Compiladores / Runtimes:** Node.js `v22.12.0` (`npm 11.2.0`), TypeScript `^5` (`5.9.3`), Next.js `16.3.6`.
+- **Ferramentas Adicionais:** Visual Studio Code, Git, Docker / Docker Compose, Vercel CLI (`68.2.0`).
 
 ---
 
-## Desenvolvimento Local
+## 3. Dependências
+
+Extraídas de [`package.json`](package.json):
+
+- **Framework e UI:** `next` `16.3.6`, `react` `19.2.8`, `react-dom` `19.2.8`, `lucide-react` `^1.48.0`, `@vercel/analytics` `^2.0.1`
+- **Edge AI e Offline:** `onnxruntime-web` `^1.31.1`, `idb` `^8.0.3`
+- **Desenvolvimento e Estilização (`devDependencies`):** `tailwindcss` `^4`, `@tailwindcss/postcss` `^4`, `typescript` `^5`, `@types/node` `^20`, `@types/react` `^19`, `@types/react-dom` `^19`
+
+---
+
+## 4. Instalação e Configuração das Variáveis de Ambiente
+
+### Pré-requisitos
+- Node.js `20+` (recomendado `22+`), `npm` e uma instância acessível do [`cattle-vision-backend`](https://github.com/Cattle-Vision/cattle-vision-backend).
+
+### Passo a Passo de Instalação
 
 ```bash
 cd cattle-vision-frontend
-cp .env.example .env.local   # Aponte INTERNAL_API_URL=http://localhost:3001
 npm install
-npm run dev                  # http://localhost:3000
+cp .env.example .env.local   # No PowerShell: Copy-Item .env.example .env.local
+```
+
+### Variáveis de Ambiente (`.env.local` / Container)
+
+Baseado em [`.env.example`](.env.example):
+
+| Variável | Obrigatória | Padrão / Exemplo | Descrição |
+|---|---|---|---|
+| `INTERNAL_API_URL` | **Sim (Docker/Prod)** | `http://localhost:3001` | URL lida **em runtime** pelo proxy `/api/*` do Next.js para alcançar o `cattle-vision-backend` |
+| `NEXT_PUBLIC_API_URL` | Recomendada | `http://localhost:3001` | Fallback caso `INTERNAL_API_URL` não esteja definida e base para modo direto |
+| `NEXT_PUBLIC_DIRECT_API` | Não | `false` | Se `"true"`, envia requisições direto do navegador para `NEXT_PUBLIC_API_URL` sem proxy |
+
+---
+
+## 5. Configuração e Execução Local
+
+Como o frontend não acessa o banco PostgreSQL diretamente (toda persistência fica no `cattle-vision-backend`), basta apontar `INTERNAL_API_URL` para a URL onde o backend está rodando (`http://localhost:3001` por padrão):
+
+```bash
+cd cattle-vision-frontend
+npm run dev                  # Inicia em http://localhost:3000
 ```
 
 ---
 
-## Colocando em Produção — Docker
+## 6. Colocando em Produção
 
-### Opção A: Frontend e Backend no **mesmo servidor** (Stack completo)
-Na raiz do workspace (`C:\pi`):
+### Opção A: Produção via Docker — Mesmo Servidor do Backend
+Na raiz do workspace (`C:\pi`), o [`docker-compose.yml`](../docker-compose.yml) sobe PostgreSQL (`5432`), Backend (`3001`) e Frontend (`3000`) conectados com `INTERNAL_API_URL=http://backend:3001`:
 ```bash
 docker compose up -d --build
 ```
-O `docker-compose.yml` da raiz já sobe PostgreSQL (`5432`), Backend (`3001`) e Frontend (`3000`) conectados na rede `cattle-net` com `INTERNAL_API_URL=http://backend:3001`.
 
-### Opção B: Frontend em **servidor separado** do Backend (Docker isolado)
-No servidor onde ficará apenas o container do Frontend:
+### Opção B: Produção via Docker — Servidor Separado do Backend
+No servidor dedicado apenas ao Frontend:
 
-1. **Garanta que o servidor do Backend está acessível pela rede** (ex.: `http://192.168.1.50:3001` em rede privada ou `https://api.seu-dominio.com` atrás de proxy reverso/HTTPS).
-
-2. **Crie um `.env` ou passe as variáveis em runtime** na pasta `cattle-vision-frontend`:
+1. Garanta conectividade de rede até o servidor do `cattle-vision-backend` (ex.: `https://api.seu-dominio.com` ou `http://IP_BACK:3001`).
+2. Defina no `.env` do `cattle-vision-frontend`:
    ```env
    INTERNAL_API_URL=https://api.seu-dominio.com
    NEXT_PUBLIC_API_URL=https://api.seu-dominio.com
    ```
-   *(Como o proxy é resolvido em runtime, você pode trocar `INTERNAL_API_URL` reiniciando apenas o container, **sem rebuildar a imagem**.)*
-
-3. **Suba o container via Compose ou `docker run`:**
+   *(Não é necessário rebuildar a imagem se o endereço do backend mudar depois — basta reiniciar o container com a nova variável.)*
+3. Suba com Compose ou `docker run`:
    ```bash
    cd cattle-vision-frontend
    docker compose up -d --build
    ```
-   Ou com `docker run` direto após `docker build -t cattle-vision-frontend .`:
-   ```bash
-   docker run -d --name cattle-vision-frontend \
-     -p 3000:3000 \
-     -e INTERNAL_API_URL=https://api.seu-dominio.com \
-     -e NEXT_PUBLIC_API_URL=https://api.seu-dominio.com \
-     --restart unless-stopped \
-     cattle-vision-frontend
-   ```
+4. Valide o proxy via `curl http://localhost:3000/api/health`.
 
-4. **Acesse e valide:**
-   - Abra `http://IP_DO_SERVIDOR_FRONT:3000` (ou seu domínio HTTPS via Nginx/Caddy/Traefik apontando para a porta `3000`).
-   - Teste `/api/health` pelo domínio do frontend (`curl http://IP_DO_SERVIDOR_FRONT:3000/api/health`) para confirmar que o proxy está alcançando o servidor do backend.
+### Opção C: Produção via Vercel
 
----
-
-## Colocando em Produção — Vercel
-
-> O `vercel.json` define região `gru1` (São Paulo). O Next.js na Vercel encaminha automaticamente `/api/*` pelo Route Handler para a URL de produção do `cattle-vision-backend`.
-
-1. **Publique primeiro o `cattle-vision-backend`** e anote sua URL HTTPS pública (ex.: `https://cattle-vision-backend.vercel.app`).
-
-2. **Configure as Environment Variables no projeto da Vercel (`cattle-vision-frontend`):**
+1. Garanta que o `cattle-vision-backend` já esteja publicado na Vercel (ex.: `https://cattle-vision-backend.vercel.app`).
+2. Configure no painel do projeto `cattle-vision-frontend` na Vercel:
    - `INTERNAL_API_URL` = `https://cattle-vision-backend.vercel.app`
    - `NEXT_PUBLIC_API_URL` = `https://cattle-vision-backend.vercel.app`
-   - *(Opcional)* `NEXT_PUBLIC_DIRECT_API` = `false` (use `true` somente se quiser que uploads maiores que `4,5 MB` — limite de payload das Serverless Functions da Vercel — saiam direto do navegador para o backend sem passar pelo proxy do frontend).
-
-3. **Publicar em produção:**
+   - *(Opcional)* `NEXT_PUBLIC_DIRECT_API` = `true` apenas se desejar contornar o limite de `4,5 MB` de Serverless Function na Vercel no envio direto pelo navegador.
+3. Publique manualmente em produção (`gru1` via [`vercel.json`](vercel.json)):
    ```bash
    cd cattle-vision-frontend
-   npx vercel link         # apenas na primeira vez
+   npx vercel link         # primeira vez
    npx vercel --prod
    ```
 
-4. **Validar:**
-   - Acesse a URL de produção, faça login e confirme em **Diagnóstico / Câmera / Prontuário** que as chamadas `/api/animals`, `/api/photos/upload` e `/api/ics` respondem normalmente.
+---
+
+## 7. Estrutura do Código
+
+```text
+cattle-vision-frontend/
+├── public/
+│   ├── models/                 # Modelos Edge ONNX (identifier.onnx, yolo11n.onnx, version-RFB-320.onnx)
+│   ├── ort/                    # Runtime WebAssembly onnxruntime-web (.wasm e .mjs)
+│   └── sw.js                   # Service Worker PWA (cache offline de páginas, assets e modelos)
+└── src/
+    ├── app/
+    │   ├── api/[...path]/      # Proxy dinâmico runtime para o cattle-vision-backend
+    │   ├── dashboard/          # Painel do rebanho e badges de ICS
+    │   ├── identify/           # Busca manual e leitura RFID via BLE
+    │   ├── camera/             # Captura guiada com Edge AI e status automático de ICS
+    │   ├── animal/[id]/        # Prontuário completo, ICS, saúde, GPS e custódia
+    │   ├── admin/              # Painel administrativo e exportação ZIP
+    │   └── SyncManager.tsx     # Sincronização automática da fila offline
+    ├── components/             # AppShell, PhotoGrid, PhotoLightbox, AnimalIcsPanel, AnimalHealthTabs, FarmLocationFields
+    └── lib/                    # api.ts, backend-proxy.ts, local-onnx.ts, vision-client.ts, bluetooth-rfid.ts, sync.ts, useAutoRefresh.ts
+```
+
+---
+
+## 8. Interface e Fluxo de Navegação
+
+```mermaid
+flowchart LR
+  A["/ (Landing)"] --> B["/login ou /register"]
+  B --> C["/dashboard (Painel do Rebanho)"]
+  C --> D["/identify (BLE RFID / Busca)"]
+  D --> E["/animal/new (Cadastro)"]
+  D --> F["/animal/[id] (Prontuário + ICS)"]
+  E --> F
+  C --> G["/camera (Captura Guiada)"]
+  G --> F
+  C --> H["/admin (Curadoria & Exportação)"]
+  C --> I["/profile (Perfil)"]
+```
+
+Principais telas implementadas: `/login` e `/register`, `/dashboard` (cards, busca e badges de ICS), `/identify` (leitura RFID BLE e busca rápida), `/camera` (retícula anatômica com pontuação Edge ONNX), `/animal/[id]` (prontuário, gráfico da escala ICS, localização GPS, vacinas, doenças, observações e custódia) e `/admin` (exportação ZIP e fila ICS).
+
+---
+
+## 9. APIs
+
+O frontend não implementa banco de dados nem regras de negócio próprias; ele expõe rotas proxy runtime em `/api/[...path]` ([`src/app/api/[...path]/route.ts`](src/app/api/%5B...path%5D/route.ts)) que encaminham `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` e `HEAD` para `${INTERNAL_API_URL}/api/*`.
+
+**Exemplo de Requisição e Resposta via Proxy (`/api/health`):**
+
+Requisição:
+```http
+GET /api/health
+```
+
+Resposta (`200 OK` encaminhada do `cattle-vision-backend`):
+```json
+{
+  "status": "ok",
+  "service": "cattle-vision-backend",
+  "runtime": "nestjs",
+  "version": "1.1.0",
+  "env": "production"
+}
+```
+
+---
+
+## 10. Testes e Verificação
+
+Não há suíte de testes unitários automatizados configurada em `src/`. A validação é realizada por checagem estática TypeScript, lint e build standalone de produção:
+
+```bash
+npx tsc --noEmit     # Checagem estática de tipos
+npm run lint         # Análise estática ESLint/Next
+npm run build        # Build standalone de produção (.next/standalone)
+```
+
+---
+
+## Melhorias para a Próxima Equipe (Roadmap / Handoff)
+
+1. **Utilizar o sistema de coleta desenvolvido (`CattleCapture`) para gerar um dataset próprio:** Realizar campanhas de coleta padronizadas em campo usando o fluxo guiado de câmera e metadados zootécnicos.
+2. **Consultar especialista para realizar anotações do dataset:** Trabalhar com médico-veterinário ou zootecnista para auditar e rotular as imagens com notas confiáveis na escala ICS (`1,0–5,0`).
+3. **Separar a IA de ICS do backend principal (se necessário):** Desacoplar o motor de inferência ICS para um worker dedicado mantendo a fila `IcsJob` como contrato.
+4. **Adicionar a nova IA de ICS gerada com o dataset próprio no sistema:** Treinar o novo modelo sobre o dataset anotado e atualizar o motor de cálculo consumido pelo CattleVision.
