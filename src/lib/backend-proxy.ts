@@ -11,17 +11,15 @@ import { NextRequest, NextResponse } from "next/server";
  *   separados ou em servidores/domínios distintos.
  */
 
-const HOP_BY_HOP_REQUEST_HEADERS = new Set([
-  "host",
-  "connection",
-  "content-length",
-  "transfer-encoding",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "upgrade",
+const FORWARDED_REQUEST_HEADERS = new Set([
+  "authorization",
+  "content-type",
+  "accept",
+  "accept-language",
+  "if-none-match",
+  "if-modified-since",
+  "user-agent",
+  "cookie",
 ]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([
@@ -60,7 +58,7 @@ export async function proxyToBackend(
 
   const headers = new Headers();
   request.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP_REQUEST_HEADERS.has(key.toLowerCase())) {
+    if (FORWARDED_REQUEST_HEADERS.has(key.toLowerCase())) {
       headers.set(key, value);
     }
   });
