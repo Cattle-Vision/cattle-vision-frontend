@@ -46,11 +46,14 @@ export default function AnimalIcsPanel({
 
   const ics = animal.ics;
   const isCalculated = ics?.status === "CALCULATED" && typeof ics.score === "number";
+  const isIcsUnavailable = ics?.aiAvailable === false || ics?.status === "IN_DEVELOPMENT";
 
-  const hasQueuedOrProcessing = photos.some(
-    (p) => p.ics?.status === "QUEUED" || p.ics?.status === "PROCESSING"
-  );
-  const pendingPhotosCount = photos.filter((p) => p.ics?.status !== "CALCULATED").length;
+  const hasQueuedOrProcessing =
+    !isIcsUnavailable &&
+    photos.some((p) => p.ics?.status === "QUEUED" || p.ics?.status === "PROCESSING");
+  const pendingPhotosCount = isIcsUnavailable
+    ? 0
+    : photos.filter((p) => p.ics?.status !== "CALCULATED").length;
 
   const refreshQueueStatus = useCallback(async () => {
     try {
@@ -86,6 +89,10 @@ export default function AnimalIcsPanel({
       toast(enq.message || "Fotos enviadas para avaliação.", "info");
       await refreshQueueStatus();
       onAnimalUpdated?.();
+
+      if (enq.aiAvailable === false || enq.queued === false) {
+        return;
+      }
 
       const drain = await drainIcsQueue({
         animalId: animal.id,
@@ -124,6 +131,10 @@ export default function AnimalIcsPanel({
       toast(enq.message || `Na fila (posição #${enq.position}).`, "info");
       await refreshQueueStatus();
       onAnimalUpdated?.();
+
+      if (enq.aiAvailable === false || !enq.queued) {
+        return;
+      }
 
       await drainIcsQueue({
         animalId: animal.id,
@@ -184,19 +195,21 @@ export default function AnimalIcsPanel({
                 ? progress
                   ? `Analisando capturas (${progress.processedCount} concluídas, ${progress.remainingQueued} restantes)…`
                   : "Processando fila de avaliação…"
-                : hasQueuedOrProcessing
-                  ? firstQueuePosition
-                    ? `Na fila para avaliação (posição #${firstQueuePosition}).`
-                    : "Capturas aguardando na fila de avaliação."
-                  : isCalculated
-                    ? "Avaliação calculada com base nas capturas do animal."
-                    : photos.length > 0
-                      ? "Solicite a avaliação para calcular o ICS a partir das fotos salvas."
-                      : "Registre uma captura para habilitar a avaliação de ICS."}
+                : isIcsUnavailable
+                  ? ics?.slaughterReason || "A IA de avaliação de ICS ainda não está disponível neste ambiente."
+                  : hasQueuedOrProcessing
+                    ? firstQueuePosition
+                      ? `Na fila para avaliação (posição #${firstQueuePosition}).`
+                      : "Capturas aguardando na fila de avaliação."
+                    : isCalculated
+                      ? "Avaliação calculada com base nas capturas do animal."
+                      : photos.length > 0
+                        ? "Solicite a avaliação para calcular o ICS a partir das fotos salvas."
+                        : "Registre uma captura para habilitar a avaliação de ICS."}
             </p>
           </div>
 
-          {photos.length > 0 && (
+          {photos.length > 0 && !isIcsUnavailable && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {pendingPhotosCount > 0 && (
                 <button
@@ -290,13 +303,15 @@ export default function AnimalIcsPanel({
               <>
                 <p className="text-sm font-semibold text-theme-primary mt-1 inline-flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  {ics?.status === "QUEUED"
-                    ? "Na fila"
-                    : ics?.status === "PROCESSING"
-                      ? "Avaliando…"
-                      : ics?.status === "FAILED" || ics?.status === "ERROR"
-                        ? "Não identificado"
-                        : "Não avaliado"}
+                  {isIcsUnavailable
+                    ? "IA ainda não disponível"
+                    : ics?.status === "QUEUED"
+                      ? "Na fila"
+                      : ics?.status === "PROCESSING"
+                        ? "Avaliando…"
+                        : ics?.status === "FAILED" || ics?.status === "ERROR"
+                          ? "Não identificado"
+                          : "Não avaliado"}
                 </p>
                 <p className="text-[11px] text-theme-muted mt-0.5">Escala 1,0 a 5,0</p>
               </>
@@ -323,8 +338,12 @@ export default function AnimalIcsPanel({
               </>
             ) : (
               <>
-                <p className="text-sm font-semibold text-theme-secondary mt-1">Aguardando ICS</p>
-                <p className="text-[11px] text-theme-muted mt-0.5">Definida após avaliação</p>
+                <p className="text-sm font-semibold text-theme-secondary mt-1">
+                  {isIcsUnavailable ? "IA ainda não disponível" : "Aguardando ICS"}
+                </p>
+                <p className="text-[11px] text-theme-muted mt-0.5">
+                  {isIcsUnavailable ? "Modelo ICS ausente no servidor" : "Definida após avaliação"}
+                </p>
               </>
             )}
           </div>
@@ -370,8 +389,11 @@ export default function AnimalIcsPanel({
                   const photoIcs = photo.ics;
                   const photoCalculated =
                     photoIcs?.status === "CALCULATED" && typeof photoIcs.score === "number";
+                  const photoUnavailable =
+                    photoIcs?.aiAvailable === false || photoIcs?.status === "IN_DEVELOPMENT";
                   const photoQueued =
-                    photoIcs?.status === "QUEUED" || photoIcs?.status === "PROCESSING";
+                    !photoUnavailable &&
+                    (photoIcs?.status === "QUEUED" || photoIcs?.status === "PROCESSING");
                   const isBusy = processingPhotoId === photo.id;
                   const dateLabel = photo.createdAt
                     ? new Date(photo.createdAt).toLocaleString("pt-BR", {
@@ -407,6 +429,10 @@ export default function AnimalIcsPanel({
                           <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                             {photoIcs.score?.toFixed(2).replace(".", ",")}
                           </span>
+                        ) : photoUnavailable ? (
+                          <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            IA indisponível
+                          </span>
                         ) : photoQueued ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -425,21 +451,23 @@ export default function AnimalIcsPanel({
                       </td>
                       <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => handleRequestPhotoIcs(photo.id)}
-                            disabled={requesting || Boolean(processingPhotoId)}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-theme-secondary hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50"
-                          >
-                            {isBusy ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : photoCalculated ? (
-                              <RefreshCw className="w-3 h-3" />
-                            ) : (
-                              <Sparkles className="w-3 h-3" />
-                            )}
-                            <span>{photoCalculated ? "Reavaliar" : "Avaliar"}</span>
-                          </button>
+                          {!photoUnavailable && (
+                            <button
+                              type="button"
+                              onClick={() => handleRequestPhotoIcs(photo.id)}
+                              disabled={requesting || Boolean(processingPhotoId)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-theme-secondary hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : photoCalculated ? (
+                                <RefreshCw className="w-3 h-3" />
+                              ) : (
+                                <Sparkles className="w-3 h-3" />
+                              )}
+                              <span>{photoCalculated ? "Reavaliar" : "Avaliar"}</span>
+                            </button>
+                          )}
 
                           {onSelectPhoto && (
                             <button

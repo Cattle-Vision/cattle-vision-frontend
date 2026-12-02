@@ -71,6 +71,16 @@ function IcsBadge({ animal }: { animal: Animal }) {
       </span>
     );
   }
+  if (ics?.aiAvailable === false || ics?.status === "IN_DEVELOPMENT") {
+    return (
+      <span
+        title={ics?.slaughterReason || "A IA de avaliação de ICS ainda não está disponível."}
+        className="inline-flex items-center px-2 py-0.5 rounded-[7px] text-[11px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0"
+      >
+        IA ICS indisponível
+      </span>
+    );
+  }
   if (ics?.status === "QUEUED" || ics?.status === "PROCESSING") {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-[7px] text-[11px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0">

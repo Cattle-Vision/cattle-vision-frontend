@@ -1,17 +1,18 @@
-version: "3.8"
-
 services:
   frontend:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
     container_name: cattle-vision-frontend
     restart: unless-stopped
     ports:
       - "3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - NODE_ENV=production
       - PORT=3000
+      # Altere para http://IP_OU_DOMINIO_DO_BACKEND:3001 quando o backend estiver em outro servidor
+      - INTERNAL_API_URL=${INTERNAL_API_URL:-http://host.docker.internal:3001}
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+      - NEXT_PUBLIC_DIRECT_API=${NEXT_PUBLIC_DIRECT_API:-false}

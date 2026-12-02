@@ -138,18 +138,25 @@ export class ApiError extends Error {
  */
 export function getApiUrl(): string {
   if (typeof window !== "undefined") {
-    // Em dev local (porta 3000 -> 3001), conecta direto na porta local;
-    // em producao/HTTPS usa proxy same-origin (/api/* via next.config.ts) para eliminar
-    // preflight OPTIONS e segundo handshake TLS em cada rota dinamica.
-    if (window.location.port === "3000") {
-      return `${window.location.protocol}//${window.location.hostname}:3001`;
+    // Modo direto opcional (útil quando se deseja ignorar o proxy do Next.js
+    // enviando requisições do navegador diretamente para NEXT_PUBLIC_API_URL).
+    if (
+      process.env.NEXT_PUBLIC_DIRECT_API === "true" &&
+      typeof process.env.NEXT_PUBLIC_API_URL === "string" &&
+      process.env.NEXT_PUBLIC_API_URL.trim() !== ""
+    ) {
+      return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
     }
+    // Padrão universal: usa `/api/*` na mesma origem e deixa o Route Handler runtime
+    // (`src/app/api/[...path]/route.ts`) encaminhar para `INTERNAL_API_URL` ou
+    // `NEXT_PUBLIC_API_URL`. Funciona mesmo com Docker do front e do back em servidores distintos.
     return "";
   }
-  if (typeof process.env.NEXT_PUBLIC_API_URL === "string" && process.env.NEXT_PUBLIC_API_URL.trim() !== "") {
-    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
-  }
-  return "http://localhost:3001";
+  const serverBase =
+    process.env.INTERNAL_API_URL?.trim() ||
+    process.env.NEXT_PUBLIC_API_URL?.trim() ||
+    "http://localhost:3001";
+  return serverBase.replace(/\/+$/, "").replace(/\/api$/i, "");
 }
 
 /**
@@ -667,6 +674,7 @@ export interface IcsQueueStatusResponse {
 export async function enqueuePhotoIcs(photoId: string): Promise<{
   queued: boolean;
   alreadyQueued?: boolean;
+  aiAvailable?: boolean;
   position: number;
   totalQueued: number;
   message: string;
@@ -682,6 +690,8 @@ export async function enqueueAnimalIcs(
   animalId: string,
   force = false
 ): Promise<{
+  queued?: boolean;
+  aiAvailable?: boolean;
   queuedCount: number;
   alreadyInQueue?: number;
   totalPhotos: number;
@@ -701,6 +711,8 @@ export async function enqueueAdminRegenerateIcs(options?: {
   animalId?: string;
   onlyMissing?: boolean;
 }): Promise<{
+  queued?: boolean;
+  aiAvailable?: boolean;
   queuedCount: number;
   alreadyInQueue?: number;
   totalCount: number;
@@ -723,9 +735,10 @@ export async function getIcsQueueStatus(animalId?: string): Promise<IcsQueueStat
 
 export async function processNextIcsJob(animalId?: string): Promise<{
   processed: boolean;
+  aiAvailable?: boolean;
   remainingQueued: number;
   job?: { id: string; photoId: string; animalId: string; status: string };
-  ics?: { status: string; score: number | null; classification: string };
+  ics?: { status: string; aiAvailable?: boolean; score: number | null; classification: string; message?: string };
   message: string;
 }> {
   return apiFetch("/api/ics/queue/process", {
@@ -783,15 +796,22 @@ export async function drainIcsQueue(options?: {
     lastPhotoId?: string;
     lastScore?: number | null;
     lastStatus?: string;
+    aiAvailable?: boolean;
   }) => void;
-}): Promise<{ processedCount: number; remainingQueued: number }> {
+}): Promise<{ processedCount: number; remainingQueued: number; aiAvailable?: boolean; message?: string }> {
   const maxSteps = options?.maxSteps ?? 200;
   let processedCount = 0;
   let remainingQueued = 0;
+  let aiAvailable: boolean | undefined;
+  let lastMessage: string | undefined;
 
   for (let step = 0; step < maxSteps; step += 1) {
     const res = await processNextIcsJob(options?.animalId);
     remainingQueued = res.remainingQueued ?? 0;
+    if (res.aiAvailable === false || res.ics?.aiAvailable === false) {
+      aiAvailable = false;
+      lastMessage = res.ics?.message || res.message;
+    }
     if (!res.processed) {
       break;
     }
@@ -804,13 +824,14 @@ export async function drainIcsQueue(options?: {
       lastPhotoId: res.job?.photoId,
       lastScore: res.ics?.score ?? null,
       lastStatus: res.ics?.status,
+      aiAvailable: res.aiAvailable ?? res.ics?.aiAvailable,
     });
-    if (remainingQueued <= 0) {
+    if (aiAvailable === false || remainingQueued <= 0) {
       break;
     }
   }
 
   invalidateApiCache("/api/animals");
   invalidateApiCache("/api/admin/animals");
-  return { processedCount, remainingQueued };
+  return { processedCount, remainingQueued, aiAvailable, message: lastMessage };
 }

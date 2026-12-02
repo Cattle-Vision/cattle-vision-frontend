@@ -144,6 +144,7 @@ export default function PhotoLightbox({
     setGeneratingIcs(true);
     try {
       const enq = await enqueuePhotoIcs(targetPhotoId);
+      const isUnavailable = enq.aiAvailable === false || !enq.queued;
       setLocalPhotos((prev) =>
         prev.map((p) =>
           p.id === targetPhotoId
@@ -152,25 +153,29 @@ export default function PhotoLightbox({
                 ics: {
                   ...(p.ics || {
                     scale: '1.0 - 5.0',
-                    classification: 'Na fila',
+                    classification: isUnavailable ? 'IA de ICS ainda não disponível' : 'Na fila',
                     slaughterReady: null,
                     slaughterStatus: 'IN_DEVELOPMENT',
-                    slaughterLabel: 'Na fila',
+                    slaughterLabel: isUnavailable ? 'IA ainda não disponível' : 'Na fila',
                     slaughterReason: enq.message,
                     morphologicalFeatures: null,
                     contourPoints: null,
                     aiModelVersion: null,
                     message: enq.message,
-                    source: 'internal-backend',
+                    source: isUnavailable ? 'development-placeholder' : 'internal-backend',
                     estimatedAt: new Date().toISOString(),
                   }),
-                  status: 'QUEUED',
+                  aiAvailable: !isUnavailable,
+                  status: isUnavailable ? 'IN_DEVELOPMENT' : 'QUEUED',
                 },
               }
             : p
         )
       );
       toast(enq.message || `Foto adicionada à fila (posição #${enq.position}).`, 'info');
+      if (isUnavailable) {
+        return;
+      }
 
       for (let i = 0; i < 60; i += 1) {
         const step = await processNextIcsJob(currentPhoto.animalId);
@@ -237,6 +242,10 @@ export default function PhotoLightbox({
             <span className="inline-flex items-center text-xs font-semibold tabular-nums px-2.5 py-1 rounded-[8px] bg-[#184E3A] text-white border border-[#2E7D5B]/50">
               ICS {effectiveIcsScore.toFixed(2).replace('.', ',')}
               {effectiveIcsClass ? ` — ${effectiveIcsClass}` : ''}
+            </span>
+          ) : effectiveIcsStatus === 'IN_DEVELOPMENT' || currentPhoto.ics?.aiAvailable === false ? (
+            <span className="inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-[8px] bg-amber-500/20 text-amber-200 border border-amber-400/30">
+              IA de ICS ainda não disponível
             </span>
           ) : effectiveIcsStatus === 'QUEUED' || effectiveIcsStatus === 'PROCESSING' ? (
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-[8px] bg-[#B45309]/25 text-amber-200 border border-[#B45309]/40">

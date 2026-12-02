@@ -300,6 +300,9 @@ export default function AdminPage() {
     try {
       const enq = await enqueueAdminRegenerateIcs({ onlyMissing: false });
       toast(enq.message || 'Fotos adicionadas à fila de ICS.', 'info');
+      if (enq.aiAvailable === false || enq.queued === false) {
+        return;
+      }
       const totalQueue = enq.queuedTotal || totalPhotosCount;
       setIcsProgress({ processed: 0, total: totalQueue });
 

@@ -155,7 +155,7 @@ function CameraContent() {
   const [uploadErr, setUploadErr] = useState("");
   const [uploadedPhotoId, setUploadedPhotoId] = useState<string | null>(null);
   const [autoIcs, setAutoIcs] = useState<{
-    status: "calculating" | "CALCULATED" | "QUEUED" | "FAILED";
+    status: "calculating" | "CALCULATED" | "QUEUED" | "FAILED" | "IN_DEVELOPMENT";
     score: number | null;
     classification?: string;
   } | null>(null);
@@ -644,6 +644,26 @@ function CameraContent() {
         }));
       }
 
+      const uploadIcsUnavailable =
+        data?.ics?.aiAvailable === false ||
+        data?.ics?.status === "IN_DEVELOPMENT" ||
+        data?.icsQueued === false;
+
+      if (uploadIcsUnavailable) {
+        setAutoIcs({
+          status: "IN_DEVELOPMENT",
+          score: null,
+          classification: data?.ics?.classification || "IA de ICS ainda não disponível",
+        });
+        setScreen("done");
+        void reloadAnimalConfirmingPhoto(animalId, savedPhotoId).then(() => {
+          invalidateApiCache("/api/animals");
+          invalidateApiCache("/api/admin");
+          emitDataSyncedEvent();
+        });
+        return;
+      }
+
       setAutoIcs({ status: "calculating", score: null });
       setScreen("done");
 
@@ -655,7 +675,7 @@ function CameraContent() {
           invalidateApiCache("/api/admin");
           emitDataSyncedEvent();
 
-          let resolvedStatus: "CALCULATED" | "QUEUED" | "FAILED" = "QUEUED";
+          let resolvedStatus: "CALCULATED" | "QUEUED" | "FAILED" | "IN_DEVELOPMENT" = "QUEUED";
           let resolvedScore: number | null = null;
           let resolvedClassification: string | undefined;
 
@@ -668,9 +688,11 @@ function CameraContent() {
                 resolvedStatus =
                   info.lastStatus === "CALCULATED"
                     ? "CALCULATED"
-                    : info.lastStatus === "FAILED"
-                      ? "FAILED"
-                      : "QUEUED";
+                    : info.lastStatus === "IN_DEVELOPMENT" || info.aiAvailable === false
+                      ? "IN_DEVELOPMENT"
+                      : info.lastStatus === "FAILED"
+                        ? "FAILED"
+                        : "QUEUED";
               }
             },
           });
@@ -679,7 +701,9 @@ function CameraContent() {
           const photoRecord = confirmed?.photos?.find((p: any) => p.id === savedPhotoId);
           if (photoRecord?.ics) {
             if (photoRecord.ics.status === "CALCULATED") resolvedStatus = "CALCULATED";
-            else if (photoRecord.ics.status === "FAILED") resolvedStatus = "FAILED";
+            else if (photoRecord.ics.status === "IN_DEVELOPMENT" || photoRecord.ics.aiAvailable === false) {
+              resolvedStatus = "IN_DEVELOPMENT";
+            } else if (photoRecord.ics.status === "FAILED") resolvedStatus = "FAILED";
             if (typeof photoRecord.ics.score === "number") resolvedScore = photoRecord.ics.score;
             resolvedClassification = photoRecord.ics.classification;
           }
@@ -821,9 +845,11 @@ function CameraContent() {
                         ? `ICS ${autoIcs.score.toFixed(2).replace(".", ",")}${
                             autoIcs.classification ? ` · ${autoIcs.classification}` : ""
                           }`
-                        : autoIcs.status === "FAILED"
-                          ? "ICS não identificado"
-                          : "ICS na fila"}
+                        : autoIcs.status === "IN_DEVELOPMENT"
+                          ? "IA de ICS ainda não disponível"
+                          : autoIcs.status === "FAILED"
+                            ? "ICS não identificado"
+                            : "ICS na fila"}
                   </span>
                 </div>
               )}
