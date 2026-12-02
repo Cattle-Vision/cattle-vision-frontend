@@ -104,30 +104,40 @@ npm run dev                  # Inicia em http://localhost:3000
 
 ## 6. Colocando em Produção
 
-### Opção A: Produção via Docker — Mesmo Servidor do Backend
-Na raiz do workspace (`C:\pi`), o [`docker-compose.yml`](../docker-compose.yml) sobe PostgreSQL (`5432`), Backend (`3001`) e Frontend (`3000`) conectados com `INTERNAL_API_URL=http://backend:3001`:
-```bash
-docker compose up -d --build
-```
+### Opção A: Produção via Docker (Mesmo Host ou Servidor Separado)
 
-### Opção B: Produção via Docker — Servidor Separado do Backend
-No servidor dedicado apenas ao Frontend:
+Este repositório é autônomo e possui seu próprio [`docker-compose.yml`](docker-compose.yml) e [`Dockerfile`](Dockerfile):
 
-1. Garanta conectividade de rede até o servidor do `cattle-vision-backend` (ex.: `https://api.seu-dominio.com` ou `http://IP_BACK:3001`).
-2. Defina no `.env` do `cattle-vision-frontend`:
-   ```env
-   INTERNAL_API_URL=https://api.seu-dominio.com
-   NEXT_PUBLIC_API_URL=https://api.seu-dominio.com
-   ```
-   *(Não é necessário rebuildar a imagem se o endereço do backend mudar depois — basta reiniciar o container com a nova variável.)*
-3. Suba com Compose ou `docker run`:
+1. Garanta que o [`cattle-vision-backend`](https://github.com/Cattle-Vision/cattle-vision-backend) já esteja em execução (na mesma máquina na porta `3001` ou em outro servidor acessível pela rede).
+2. Configure o endereço do backend no `.env` do `cattle-vision-frontend` (ou direto na variável de ambiente do container):
+   - **Backend na mesma máquina (padrão do `docker-compose.yml`):**
+     ```env
+     INTERNAL_API_URL=http://host.docker.internal:3001
+     NEXT_PUBLIC_API_URL=http://localhost:3001
+     ```
+   - **Backend em outro servidor / domínio:**
+     ```env
+     INTERNAL_API_URL=https://api.seu-dominio.com
+     NEXT_PUBLIC_API_URL=https://api.seu-dominio.com
+     ```
+   *(Como o proxy `/api/*` resolve `INTERNAL_API_URL` em runtime, você pode alterar o servidor do backend apenas reiniciando o container, **sem rebuildar a imagem**.)*
+3. Suba o container via Compose ou `docker run`:
    ```bash
    cd cattle-vision-frontend
    docker compose up -d --build
    ```
+   Ou com `docker run` após `docker build -t cattle-vision-frontend .`:
+   ```bash
+   docker run -d --name cattle-vision-frontend \
+     -p 3000:3000 \
+     -e INTERNAL_API_URL=https://api.seu-dominio.com \
+     -e NEXT_PUBLIC_API_URL=https://api.seu-dominio.com \
+     --restart unless-stopped \
+     cattle-vision-frontend
+   ```
 4. Valide o proxy via `curl http://localhost:3000/api/health`.
 
-### Opção C: Produção via Vercel
+### Opção B: Produção via Vercel
 
 1. Garanta que o `cattle-vision-backend` já esteja publicado na Vercel (ex.: `https://cattle-vision-backend.vercel.app`).
 2. Configure no painel do projeto `cattle-vision-frontend` na Vercel:
