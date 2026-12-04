@@ -71,13 +71,15 @@ Extraídas de [`package.json`](package.json):
 ### Pré-requisitos
 - Node.js `20+` (recomendado `22+`), `npm` e uma instância acessível do [`cattle-vision-backend`](https://github.com/Cattle-Vision/cattle-vision-backend).
 
-### Passo a Passo de Instalação
+### Passo a Passo de Instalação (Desenvolvimento Local)
 
 ```bash
 cd cattle-vision-frontend
 npm install
-cp .env.example .env.local   # No PowerShell: Copy-Item .env.example .env.local
+cp .env.example .env.local   # No PowerShell: Copy-Item .env.example .env.local (usado pelo npm run dev)
 ```
+
+*(Para execução via Docker Compose, o arquivo lido pelo Compose é `.env` — veja a seção Docker abaixo.)*
 
 ### Variáveis de Ambiente (`.env.local` / Container)
 
@@ -109,18 +111,21 @@ npm run dev                  # Inicia em http://localhost:3000
 Este repositório é autônomo e possui seu próprio [`docker-compose.yml`](docker-compose.yml) e [`Dockerfile`](Dockerfile):
 
 1. Garanta que o [`cattle-vision-backend`](https://github.com/Cattle-Vision/cattle-vision-backend) já esteja em execução (na mesma máquina na porta `3001` ou em outro servidor acessível pela rede).
-2. Configure o endereço do backend no `.env` do `cattle-vision-frontend` (ou direto na variável de ambiente do container):
-   - **Backend na mesma máquina (padrão do `docker-compose.yml`):**
+2. Crie o arquivo **`.env`** (atenção: o Docker Compose lê `.env`, e não `.env.local`) a partir do exemplo (`cp .env.example .env` ou `Copy-Item .env.example .env` no PowerShell):
+   - **Backend no mesmo PC (Docker local):**
      ```env
      INTERNAL_API_URL=http://host.docker.internal:3001
      NEXT_PUBLIC_API_URL=http://localhost:3001
+     NEXT_PUBLIC_DIRECT_API=false
      ```
    - **Backend em outro servidor / domínio:**
      ```env
      INTERNAL_API_URL=https://api.seu-dominio.com
      NEXT_PUBLIC_API_URL=https://api.seu-dominio.com
+     NEXT_PUBLIC_DIRECT_API=false
      ```
-   *(Como o proxy `/api/*` resolve `INTERNAL_API_URL` em runtime, você pode alterar o servidor do backend apenas reiniciando o container, **sem rebuildar a imagem**.)*
+   - **Por que `host.docker.internal:3001` no Docker?** Dentro do container do frontend, `localhost:3001` aponta para o próprio container; `http://host.docker.internal:3001` alcança o backend rodando na porta `3001` da máquina host (ou use `http://backend:3001` caso ambos estejam na mesma rede Docker por um `compose` integrador).
+   - *(Como o proxy `/api/*` resolve `INTERNAL_API_URL` em runtime, você pode alterar o servidor do backend apenas reiniciando o container, **sem rebuildar a imagem**.)*
 3. Suba o container via Compose ou `docker run`:
    ```bash
    cd cattle-vision-frontend
@@ -135,7 +140,9 @@ Este repositório é autônomo e possui seu próprio [`docker-compose.yml`](dock
      --restart unless-stopped \
      cattle-vision-frontend
    ```
-4. Valide o proxy via `curl http://localhost:3000/api/health`.
+4. **URLs de acesso e validação:**
+   - Aplicação Web / PWA: `http://localhost:3000` (fora de `localhost`, como no celular em rede local, câmera e Web Bluetooth BLE exigem **HTTPS** via proxy reverso Nginx/Caddy ou Vercel).
+   - Teste do proxy para o backend: `curl http://localhost:3000/api/health` e `curl http://localhost:3000/api/ics`.
 
 ### Opção B: Produção via Vercel
 
@@ -150,6 +157,7 @@ Este repositório é autônomo e possui seu próprio [`docker-compose.yml`](dock
    npx vercel link         # primeira vez
    npx vercel --prod
    ```
+   URL de produção (exemplo): `https://cattle-vision-frontend.vercel.app` (com proxy `/api/*` apontando para `https://cattle-vision-backend.vercel.app`).
 
 ---
 
